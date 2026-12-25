@@ -116,7 +116,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 | `CONTRACT_LEDGER_SITE_CONFIG` | 站点配置文件路径（`site.ini`） | 安装目录 `config/site.ini` |
 | `SECRET_KEY` | JWT 签名密钥，生产环境务必固定 | 每次启动随机生成 |
 
-Windows 下也可直接双击根目录 `启动合同台账.bat`（与安装包内脚本一致，读取 `config/site.ini` 中的 IP 与端口）。
+Windows 下也可双击根目录 `启动合同台账.bat`（或右键运行 `启动合同台账.ps1`）：脚本会优先使用自带的便携运行时 `.build\py312\python.exe`，没有则调用系统 `python`，默认端口 8000，启动后自动打开浏览器。
 
 ### 方式三：Docker
 
