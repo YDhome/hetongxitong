@@ -74,7 +74,7 @@ contract-ledger/
 
 ### 方式一：Windows 安装包（推荐给最终用户）
 
-1. 到 Releases 下载 `合同台账管理系统_安装包.exe`。
+1. 到 Releases 下载 `合同台账管理系统_安装包_v1.2.0.exe`：<https://github.com/YDhome/hetongxitong/releases/latest>。
 2. 双击运行，安装向导中：
    - **选择安装位置**：可改为 D 盘等任意目录；
    - **局域网访问地址**：填写本机局域网 IP（`ipconfig` 查看）与端口（默认 8000），例如 `192.168.1.50` + `8000`。
@@ -86,7 +86,7 @@ contract-ledger/
 ### 方式二：源码部署（Windows / Linux 通用）
 
 ```bash
-git clone https://github.com/<你的用户名>/hetongxitong.git
+git clone https://github.com/YDhome/hetongxitong.git
 cd hetongxitong
 
 # 1) 安装后端依赖
