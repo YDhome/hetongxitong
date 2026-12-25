@@ -1,0 +1,32 @@
+# 依赖与构建产物
+node_modules/
+dist/
+.build/
+release/
+
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 业务数据：数据库、上传的原件、快照备份都不入库
+repo/db/*.db
+repo/db/*.db-*
+repo/db/uploads/
+repo/db/backup/
+repo/backend/uploads/
+repo/backend/backup/
+
+# 安装包与打包输出
+*.exe
+*.msi
+*.7z
+
+# 本机配置与临时文件
+config/site.ini
+.env
+*.log
+Thumbs.db
+.DS_Store

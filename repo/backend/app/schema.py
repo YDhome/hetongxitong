@@ -1,0 +1,368 @@
+"""
+数据库初始化脚本
+创建所有必要的表结构和初始数据
+"""
+import hashlib
+from contextlib import closing
+from .attachments import prepare_original_files
+from .contract_history import prepare_contract_history
+from .database import BACKUP_DIR, DATA_DIR, DESKTOP_TOKEN, UPLOAD_DIR, get_db_connection, write_database_snapshot
+
+def hash_password(password: str) -> str:
+    """密码哈希"""
+    return hashlib.sha256(password.encode()).hexdigest()
+
+def init_database():
+    """初始化数据库表结构"""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    with closing(get_db_connection()) as conn, conn:
+        create_tables(conn)
+    print("数据库表结构创建完成！")
+
+
+def _relax_contract_no_nullable(cursor, columns):
+    """把 contracts.contract_no 放开为可空；老库建表后 ALTER 无法改列约束，需重建表。"""
+    info = {row['name']: row for row in cursor.execute('PRAGMA table_info(contracts)')}
+    if 'contract_no' not in info or not info['contract_no']['notnull']:
+        return
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    write_database_snapshot(BACKUP_DIR / 'before-contract-no-nullable.db')
+    all_columns = [row['name'] for row in cursor.execute('PRAGMA table_info(contracts)')]
+    columns_sql = ', '.join(all_columns)
+    cursor.execute('ALTER TABLE contracts RENAME TO contracts_old_no')
+    cursor.execute('''
+        CREATE TABLE contracts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            contract_no VARCHAR(50),
+            archive_no VARCHAR(50),
+            tender_date DATE,
+            award_date DATE,
+            procurement_method VARCHAR(50),
+            dept VARCHAR(100),
+            handler VARCHAR(50),
+            name VARCHAR(200) NOT NULL,
+            category_id INTEGER NOT NULL,
+            partner_id INTEGER,
+            partner_name VARCHAR(200),
+            amount DECIMAL(15,2) DEFAULT 0,
+            sign_date DATE,
+            expire_date DATE,
+            status VARCHAR(20) DEFAULT 'active',
+            attachment_path VARCHAR(500),
+            electronic_attachment_path TEXT,
+            scan_attachment_path TEXT,
+            description TEXT,
+            created_by INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (category_id) REFERENCES contract_categories(id),
+            FOREIGN KEY (partner_id) REFERENCES partners(id),
+            FOREIGN KEY (created_by) REFERENCES users(id)
+        )
+    ''')
+    cursor.execute(f'INSERT INTO contracts ({columns_sql}) SELECT {columns_sql} FROM contracts_old_no')
+    cursor.execute('DROP TABLE contracts_old_no')
+
+
+def create_tables(conn):
+    cursor = conn.cursor()
+    cursor.execute('BEGIN IMMEDIATE')
+    cursor.execute('''CREATE TABLE IF NOT EXISTS attachments (
+        storage_key TEXT PRIMARY KEY,
+        filename TEXT NOT NULL
+    )''')
+    
+    # 创建角色表
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS roles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name VARCHAR(50) NOT NULL UNIQUE,
+        code VARCHAR(50) NOT NULL UNIQUE,
+        description TEXT,
+        permissions TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+    
+    # 创建用户表
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username VARCHAR(50) NOT NULL UNIQUE,
+        password VARCHAR(255) NOT NULL,
+        real_name VARCHAR(50) NOT NULL,
+        email VARCHAR(100),
+        phone VARCHAR(20),
+        role_id INTEGER NOT NULL,
+        status INTEGER DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (role_id) REFERENCES roles(id)
+    )
+    ''')
+    
+    # 创建合同分类表
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS contract_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name VARCHAR(100) NOT NULL,
+        code VARCHAR(50) UNIQUE,
+        description TEXT,
+        sort_order INTEGER DEFAULT 0,
+        status INTEGER DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+    
+    # 创建合作方表
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS partners (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name VARCHAR(200) NOT NULL,
+        contact_person VARCHAR(50),
+        contact_phone VARCHAR(20),
+        contact_email VARCHAR(100),
+        industry VARCHAR(100),
+        address TEXT,
+        status INTEGER DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+
+    # 创建所属公司表
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS companies (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name VARCHAR(200) NOT NULL,
+        code VARCHAR(50) UNIQUE,
+        description TEXT,
+        sort_order INTEGER DEFAULT 0,
+        status INTEGER DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+
+    # 创建采购方式表
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS procurement_methods (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name VARCHAR(100) NOT NULL,
+        code VARCHAR(50) UNIQUE,
+        description TEXT,
+        sort_order INTEGER DEFAULT 0,
+        status INTEGER DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+
+    # 创建合同表
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS contracts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        contract_no VARCHAR(50),
+        archive_no VARCHAR(50),
+        tender_date DATE,
+        award_date DATE,
+        procurement_method VARCHAR(50),
+        dept VARCHAR(100),
+        handler VARCHAR(50),
+        content_desc TEXT,
+        is_bid VARCHAR(10) DEFAULT '否',
+        belong_year VARCHAR(10),
+        company_id INTEGER,
+        company_name VARCHAR(200),
+        name VARCHAR(200) NOT NULL,
+        category_id INTEGER NOT NULL,
+        partner_id INTEGER,
+        partner_name VARCHAR(200),
+        amount DECIMAL(15,2) DEFAULT 0,
+        sign_date DATE,
+        expire_date DATE,
+        status VARCHAR(20) DEFAULT 'active',
+        attachment_path VARCHAR(500),
+        electronic_attachment_path TEXT,
+        scan_attachment_path TEXT,
+        description TEXT,
+        created_by INTEGER,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (category_id) REFERENCES contract_categories(id),
+        FOREIGN KEY (partner_id) REFERENCES partners(id),
+        FOREIGN KEY (created_by) REFERENCES users(id)
+    )
+    ''')
+    columns = {row['name'] for row in cursor.execute('PRAGMA table_info(contracts)')}
+    for column in ('electronic_attachment_path', 'scan_attachment_path'):
+        if column not in columns:
+            cursor.execute(f'ALTER TABLE contracts ADD COLUMN {column} TEXT')
+    if 'archive_no' not in columns:
+        cursor.execute('ALTER TABLE contracts ADD COLUMN archive_no VARCHAR(50)')
+    for column, ddl in (('tender_date', 'DATE'), ('award_date', 'DATE'),
+                        ('procurement_method', 'VARCHAR(50)'), ('dept', 'VARCHAR(100)'),
+                        ('handler', 'VARCHAR(50)'), ('content_desc', 'TEXT'),
+                        ('is_bid', "VARCHAR(10) DEFAULT '否'"), ('belong_year', 'VARCHAR(10)'),
+                        ('company_id', 'INTEGER'), ('company_name', 'VARCHAR(200)')):
+        if column not in columns:
+            cursor.execute(f'ALTER TABLE contracts ADD COLUMN {column} {ddl}')
+
+    # 公司编码唯一约束下，空字符串会被视为重复；统一将空编码归一为 NULL（SQLite 允许多个 NULL）。
+    cursor.execute("UPDATE companies SET code = NULL WHERE code = ''")
+
+    # 合同编号已改为选填：旧库该列可能残留 NOT NULL 约束，需重建表放开（保留主键与数据）。
+    _relax_contract_no_nullable(cursor, columns)
+
+    # 旧库视图可能停留在旧列结构，先重建以包含新增字段（如 archive_no）。
+    cursor.execute('DROP VIEW IF EXISTS contract_ledger_files')
+    cursor.execute('DROP VIEW IF EXISTS contract_ledger')
+
+    # 过期与否按查阅当日判断，同时保留用户显式归档、终止等状态。
+    cursor.execute('''CREATE VIEW contract_ledger AS
+        SELECT id, contract_no, archive_no, tender_date, award_date, procurement_method, dept, handler, name, category_id, partner_id, partner_name, amount, sign_date, expire_date,
+               content_desc, is_bid, belong_year, company_id, company_name,
+               CASE WHEN status = 'active' AND date(expire_date) < date('now', 'localtime')
+                    THEN 'expired' ELSE status END AS status,
+               attachment_path, description, created_by, created_at, updated_at FROM contracts''')
+
+    # Attachment joins are confined to contract screens and downloads; statistics use contract_ledger.
+    cursor.execute('''CREATE VIEW contract_ledger_files AS
+        SELECT c.*, stored.electronic_attachment_path, stored.scan_attachment_path,
+               old.filename AS attachment_filename, electronic.filename AS electronic_filename,
+               scan.filename AS scan_filename
+        FROM contract_ledger c JOIN contracts stored ON stored.id = c.id
+        LEFT JOIN attachments old ON old.storage_key = c.attachment_path
+        LEFT JOIN attachments electronic ON electronic.storage_key = stored.electronic_attachment_path
+        LEFT JOIN attachments scan ON scan.storage_key = stored.scan_attachment_path''')
+    prepare_original_files(conn)
+
+    # 创建系统设置表
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS system_settings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        setting_key VARCHAR(100) NOT NULL UNIQUE,
+        setting_value TEXT,
+        description TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+    
+    # 创建操作日志表
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS operation_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        username VARCHAR(50),
+        module VARCHAR(50),
+        action VARCHAR(100),
+        description TEXT,
+        ip_address VARCHAR(50),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+    ''')
+    
+    prepare_contract_history(cursor)
+
+    # 采购方式字典首次为空时补默认项（老库升级与空库初始化都适用）。
+    if not cursor.execute('SELECT 1 FROM procurement_methods LIMIT 1').fetchone():
+        cursor.executemany(
+            "INSERT INTO procurement_methods (name, description, sort_order, status) VALUES (?, ?, ?, 1)",
+            [('单一来源', '单一来源采购', 1), ('询价', '询价采购', 2), ('比选', '比选采购', 3),
+             ('招标/竞争性磋商', '招标或竞争性磋商', 4), ('其他', '其他采购方式', 5)])
+
+
+def init_default_data():
+    """初始化默认数据"""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    # 检查是否已有数据
+    cursor.execute('BEGIN IMMEDIATE')
+    cursor.execute("SELECT COUNT(*) FROM roles")
+    if cursor.fetchone()[0] > 0:
+        if DESKTOP_TOKEN and not cursor.execute("SELECT 1 FROM users WHERE username='desktop'").fetchone():
+            cursor.execute("""INSERT INTO users (username, password, real_name, role_id)
+                              SELECT 'desktop', '!', '本机用户', id FROM roles WHERE code='super_admin'""")
+            conn.commit()
+        print("默认数据已存在，跳过初始化")
+        conn.close()
+        return
+    
+    # 插入角色数据
+    roles_data = [
+        ('超级管理员', 'super_admin', '系统最高权限管理员', 'all'),
+        ('档案管理员', 'admin', '负责合同档案管理', 'contract:read,contract:write,contract:delete,partner:manage,category:manage,statistics:view,settings:manage'),
+        ('普通员工', 'employee', '普通员工，可查看合同', 'contract:read')
+    ]
+    cursor.executemany(
+        "INSERT INTO roles (name, code, description, permissions) VALUES (?, ?, ?, ?)",
+        roles_data
+    )
+    
+    # 插入默认管理员用户
+    default_password = hash_password('admin123')
+    users_data = [
+        ('admin', default_password, '系统管理员', 'admin@example.com', '13800138000', 1),
+        ('archiver', hash_password('archiver123'), '档案管理员', 'archiver@example.com', '13800138001', 2),
+        ('employee', hash_password('emp123'), '普通员工', 'emp@example.com', '13800138002', 3)
+    ]
+    if DESKTOP_TOKEN:
+        cursor.execute("""INSERT INTO users (username, password, real_name, role_id)
+                          SELECT 'desktop', '!', '本机用户', id FROM roles WHERE code='super_admin'""")
+    else:
+        cursor.executemany(
+            "INSERT INTO users (username, password, real_name, email, phone, role_id) VALUES (?, ?, ?, ?, ?, ?)",
+            users_data
+        )
+    
+    # 插入合同分类数据
+    categories_data = [
+        ('采购合同', 'CG', '采购相关合同', 1, 1),
+        ('销售合同', 'XS', '销售相关合同', 2, 1),
+        ('劳务合同', 'LW', '劳务用工合同', 3, 1),
+        ('服务协议', 'FW', '服务类协议合同', 4, 1),
+        ('租赁合同', 'ZL', '租赁相关合同', 5, 1),
+        ('保密协议', 'BM', '保密相关协议', 6, 1)
+    ]
+    cursor.executemany(
+        "INSERT INTO contract_categories (name, code, description, sort_order, status) VALUES (?, ?, ?, ?, ?)",
+        categories_data
+    )
+    
+    # 插入合作方示例数据
+    partners_data = [
+        ('北京科技有限公司', '张三', '13900139000', 'zhangsan@bjtech.com', '信息技术', '北京市朝阳区科技路100号', 1),
+        ('上海贸易集团', '李四', '13900139001', 'lisi@shtrade.com', '贸易', '上海市浦东新区商业街50号', 1),
+        ('广州制造有限公司', '王五', '13900139002', 'wangwu@gzmfg.com', '制造业', '广州市天河区工业园A区', 1)
+    ]
+    if not DESKTOP_TOKEN:
+        cursor.executemany(
+            "INSERT INTO partners (name, contact_person, contact_phone, contact_email, industry, address, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            partners_data
+        )
+    
+    # 插入系统设置
+    settings_data = [
+        ('company_name', '企业合同档案管理系统', '公司名称'),
+        ('warning_days', '30', '合同到期预警天数'),
+        ('backup_path', str(BACKUP_DIR), '数据备份路径'),
+        ('upload_path', str(UPLOAD_DIR), '文件上传路径')
+    ]
+    cursor.executemany(
+        "INSERT INTO system_settings (setting_key, setting_value, description) VALUES (?, ?, ?)",
+        settings_data
+    )
+    
+    conn.commit()
+    conn.close()
+    print("默认数据初始化完成！")
+
+if __name__ == '__main__':
+    init_database()
+    init_default_data()
